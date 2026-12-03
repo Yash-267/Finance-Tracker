@@ -1,46 +1,48 @@
 import { useEffect, useState } from "react";
+import { useAuth as useClerkAuth, useReverification } from "@clerk/react";
+import { isReverificationCancelledError } from "@clerk/react/errors";
 import api from "../api";
 import { useAuth } from "../context/AuthContext";
 
 const monthNames = ["January","February","March","April","May","June","July","August","September","October","November","December"];
 
 export default function Dashboard() {
-  const { logout } = useAuth();
+  const { logout, user: profile } = useAuth();
+  const { getToken } = useClerkAuth();
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth() + 1);
   const [summary, setSummary] = useState(null);
-  const [profile, setProfile] = useState(null);
-  const [password, setPassword] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
+
+  const deleteAccount = useReverification(async () => {
+    const token = await getToken({ skipCache: true });
+    try {
+      await api.delete("/auth/me", { headers: { Authorization: `Bearer ${token}` } });
+    } catch (error) {
+      const data = error.response?.data;
+      if (data?.clerk_error?.reason === "reverification-error") return data;
+      throw error;
+    }
+  });
 
   async function handleDeleteAccount(event) {
     event.preventDefault();
     setDeleteError("");
     setDeleting(true);
     try {
-      await api.delete("/auth/me", { data: { password } });
-      logout();
+      await deleteAccount();
+      await logout();
     } catch (error) {
-      const status = error.response?.status;
-      if (status === 400 && error.response.data?.detail === "Incorrect password") {
-        setDeleteError("Incorrect password.");
-      } else if (status === 404 || status === 405) {
-        setDeleteError("Account deletion is unavailable on the connected server.");
-      } else if (!status) {
-        setDeleteError("Couldn't reach the server. Check your connection and try again.");
-      } else {
-        setDeleteError(`Couldn't delete your account (HTTP ${status}). Please try again.`);
+      if (!isReverificationCancelledError(error)) {
+        const detail = error.response?.data?.detail;
+        setDeleteError(typeof detail === "string" ? detail : "Couldn't delete your account. Please try again.");
       }
     } finally {
       setDeleting(false);
     }
   }
-
-  useEffect(() => {
-    api.get("/auth/me").then((res) => setProfile(res.data));
-  }, []);
 
   useEffect(() => {
     api.get(`/transactions/analytics/monthly?year=${year}&month=${month}`).then((res) => setSummary(res.data));
@@ -97,22 +99,12 @@ export default function Dashboard() {
 
       <details className="account-deletion" onToggle={(event) => {
         if (!event.currentTarget.open) {
-          setPassword("");
           setDeleteError("");
         }
       }}>
         <summary>Delete account</summary>
-        <p>Enter your password to permanently delete your account, transactions, budgets, and group activity. Groups you own pass to another member if one remains.</p>
+        <p>Permanently delete your account, transactions, budgets, and group activity. Groups you own pass to another member if one remains.</p>
         <form className="inline-form" onSubmit={handleDeleteAccount}>
-          <input
-            type="password"
-            aria-label="Current password"
-            placeholder="Current password"
-            autoComplete="current-password"
-            required
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-          />
           <button type="submit" disabled={deleting}>{deleting ? "Deleting account…" : "Permanently delete account"}</button>
         </form>
         {deleteError && <p className="form-error" role="alert">{deleteError}</p>}

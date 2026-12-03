@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from typing import Optional
 
-from sqlalchemy import String, Integer, DateTime, Float, ForeignKey, Boolean
+from sqlalchemy import String, Integer, DateTime, Float, ForeignKey, Boolean, Index, text
 from sqlalchemy.orm import Mapped, mapped_column
 from database import Base
 
@@ -10,22 +10,21 @@ def utcnow():
 
 class User(Base):
     __tablename__ = "users"
+    __table_args__ = (
+        Index(
+            "ix_users_email", "email", unique=True,
+            postgresql_where=text("clerk_user_id IS NOT NULL"),
+            sqlite_where=text("clerk_user_id IS NOT NULL"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     username: Mapped[str] = mapped_column(String(225))
     role: Mapped[str] = mapped_column(String(20), default="user")
-    email: Mapped[str] = mapped_column(String(225), unique=True, index=True)
-    hashed_password: Mapped[str] = mapped_column(String(225))
+    email: Mapped[str] = mapped_column(String(225))
+    clerk_user_id: Mapped[Optional[str]] = mapped_column(String(64), unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
-
-
-class SignupToken(Base):
-    __tablename__ = "signup_tokens"
-
-    email: Mapped[str] = mapped_column(String(225), primary_key=True)
-    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class Transaction(Base):
@@ -40,14 +39,6 @@ class Transaction(Base):
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
-
-
-class PasswordResetToken(Base):
-    __tablename__ = "password_reset_tokens"
-
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
-    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class RecurringTransaction(Base):

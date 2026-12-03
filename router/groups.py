@@ -94,7 +94,9 @@ def add_member(
     get_group_or_404(db, group_id)
     ensure_group_member(db, group_id, current_user.id)
 
-    target_user = db.execute(select(User).where(User.email == member.email)).scalar_one_or_none()
+    target_user = db.scalar(select(User).where(
+        User.email == member.email.strip().lower(), User.clerk_user_id.is_not(None),
+    ))
     if not target_user:
         raise HTTPException(status_code=404, detail="No user found with that email")
 

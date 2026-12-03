@@ -1,182 +1,24 @@
-from datetime import datetime, timedelta, timezone
-from hashlib import sha256
-from secrets import token_urlsafe
+import logging
 
-from email_validator import EmailNotValidError, validate_email
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
-from schemas import AccountDelete, ForgotPassword, ResetPassword, SignupRequest, UserCreate, UserLogin
-from sqlalchemy.exc import IntegrityError
+from clerk_backend_api import Clerk
+from clerk_backend_api.models import ClerkErrors, SDKError
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import JSONResponse
+from httpx import RequestError
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
-from sqlalchemy import delete, func, or_, select, update
+
+from database import get_db
 from models import (
     Budget, BudgetAlert, ExpenseShare, Group, GroupExpense, GroupMember,
-    PasswordResetToken, RecurringTransaction, Settlement, SignupToken, Transaction, User,
+    RecurringTransaction, Settlement, Transaction, User,
 )
-from database import SessionLocal, get_db
-from mailer import send_password_reset, send_signup_verification
-from security import hash_password, verify_password, create_access_token, get_current_user, validate_new_password
+from security import get_clerk, get_clerk_session, get_current_user
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+logger = logging.getLogger("uvicorn.error")
 
 
-def normalize_signup_email(email: str) -> str:
-    try:
-        address = validate_email(email.strip(), check_deliverability=False, allow_smtputf8=False)
-    except EmailNotValidError:
-        raise HTTPException(status_code=400, detail="Enter a valid email address.") from None
-    if len(address.ascii_email) > 225:
-        raise HTTPException(status_code=400, detail="Enter an email address up to 225 characters.")
-    return address.ascii_email
-
-
-def find_user(db: Session, email: str) -> User | None:
-    email = email.strip()
-    user = db.scalar(select(User).where(User.email == email))
-    if user is not None:
-        return user
-    try:
-        normalized = normalize_signup_email(email)
-    except HTTPException:
-        return None
-    return db.scalar(select(User).where(User.email == normalized))
-
-
-def issue_signup_verification(email: str) -> None:
-    with SessionLocal() as db:
-        if find_user(db, email) is not None:
-            return
-
-        token = token_urlsafe(32)
-        token_hash = sha256(token.encode()).hexdigest()
-        expires_at = datetime.now(timezone.utc) + timedelta(minutes=30)
-        replaced = db.execute(
-            update(SignupToken)
-            .where(SignupToken.email == email, SignupToken.expires_at <= expires_at - timedelta(minutes=5))
-            .values(token_hash=token_hash, expires_at=expires_at)
-            .returning(SignupToken.email)
-        ).scalar_one_or_none()
-        if replaced is None:
-            if db.get(SignupToken, email) is not None:
-                return
-            db.add(SignupToken(email=email, token_hash=token_hash, expires_at=expires_at))
-        try:
-            db.commit()
-        except IntegrityError:
-            db.rollback()
-            return
-
-    send_signup_verification(email, token)
-
-
-def issue_password_reset(email: str) -> None:
-    with SessionLocal() as db:
-        user = find_user(db, email)
-        if user is None:
-            return
-        user_id = user.id
-        email = user.email
-
-        token = token_urlsafe(32)
-        token_hash = sha256(token.encode()).hexdigest()
-        expires_at = datetime.now(timezone.utc) + timedelta(minutes=30)
-        # At most one reset email per account every five minutes.
-        replaced = db.execute(
-            update(PasswordResetToken)
-            .where(
-                PasswordResetToken.user_id == user_id,
-                PasswordResetToken.expires_at <= expires_at - timedelta(minutes=5),
-            )
-            .values(token_hash=token_hash, expires_at=expires_at)
-            .returning(PasswordResetToken.user_id)
-        ).scalar_one_or_none()
-        if replaced is None:
-            if db.get(PasswordResetToken, user_id) is not None:
-                return
-            db.add(PasswordResetToken(user_id=user_id, token_hash=token_hash, expires_at=expires_at))
-        try:
-            db.commit()
-        except IntegrityError:
-            # A concurrent request already inserted a token, or the user was deleted.
-            db.rollback()
-            return
-
-    send_password_reset(email, token)
-
-
-@router.post("/forgot-password", status_code=202)
-def forgot_password(request: ForgotPassword, background_tasks: BackgroundTasks):
-    background_tasks.add_task(issue_password_reset, request.email.strip())
-    return {"message": "If an account matches that email, a reset link will be sent."}
-
-
-@router.post("/reset-password", status_code=204)
-def reset_password(request: ResetPassword, db: Session = Depends(get_db)):
-    validate_new_password(request.password)
-    user_id = db.execute(
-        delete(PasswordResetToken)
-        .where(
-            PasswordResetToken.token_hash == sha256(request.token.encode()).hexdigest(),
-            PasswordResetToken.expires_at > datetime.now(timezone.utc),
-        )
-        .returning(PasswordResetToken.user_id)
-    ).scalar_one_or_none()
-    if user_id is None:
-        raise HTTPException(status_code=400, detail="This reset link is invalid or has expired.")
-
-    db.execute(update(User).where(User.id == user_id).values(hashed_password=hash_password(request.password)))
-    db.commit()
-
-@router.post("/register", status_code=202)
-def register_user(request: SignupRequest, background_tasks: BackgroundTasks):
-    email = normalize_signup_email(request.email)
-    background_tasks.add_task(issue_signup_verification, email)
-    return {"message": "If this address is available, a verification link will be sent."}
-
-
-@router.post("/verify-email", status_code=204)
-def verify_signup(request: UserCreate, db: Session = Depends(get_db)):
-    validate_new_password(request.password)
-    username = request.username.strip()
-    if not username:
-        raise HTTPException(status_code=400, detail="Enter a username.")
-
-    email = db.execute(
-        delete(SignupToken)
-        .where(
-            SignupToken.token_hash == sha256(request.token.encode()).hexdigest(),
-            SignupToken.expires_at > datetime.now(timezone.utc),
-        )
-        .returning(SignupToken.email)
-    ).scalar_one_or_none()
-    if email is None:
-        raise HTTPException(status_code=400, detail="This verification link is invalid or has expired.")
-
-    db.add(User(username=username, email=email, hashed_password=hash_password(request.password)))
-    try:
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(status_code=400, detail="This verification link can no longer be used.") from None
-
-#Login
-@router.post("/login")
-def login(user: UserLogin, db: Session = Depends(get_db)):
-    db_user = find_user(db, user.email)
-    if not db_user:
-        raise HTTPException(status_code=400, detail="Invalid email or password")
-
-    if not verify_password(user.password, db_user.hashed_password):
-        raise HTTPException(status_code=400, detail="Invalid email or password")
-
-    token = create_access_token(db_user)
-    return {
-        "message": "Login successful",
-        "access_token": token, 
-        "token_type": "bearer", 
-        "user_id": db_user.id
-    }   
-
-#Current user profile
 @router.get("/me")
 def profile(current_user: User = Depends(get_current_user)):
     return {
@@ -189,13 +31,24 @@ def profile(current_user: User = Depends(get_current_user)):
 
 @router.delete("/me", status_code=204)
 def delete_account(
-    confirmation: AccountDelete,
-    current_user: User = Depends(get_current_user),
+    claims: dict = Depends(get_clerk_session),
+    clerk: Clerk = Depends(get_clerk),
     db: Session = Depends(get_db),
 ):
-    if not verify_password(confirmation.password, current_user.hashed_password):
-        raise HTTPException(status_code=400, detail="Incorrect password")
+    factors = claims.get("fva")
+    if not factors or not 0 <= factors[0] < 10:
+        return JSONResponse(
+            status_code=403,
+            content={"clerk_error": {
+                "type": "forbidden",
+                "reason": "reverification-error",
+                "metadata": {"reverification": {"level": "first_factor", "afterMinutes": 10}},
+            }},
+        )
 
+    current_user = db.scalar(select(User).where(User.clerk_user_id == claims["sub"]).with_for_update())
+    if current_user is None:
+        raise HTTPException(status_code=404, detail="Ledger account not found.")
     user_id = current_user.id
     # Preserve shared groups by assigning ownership to the earliest remaining member.
     successor = (
@@ -232,4 +85,16 @@ def delete_account(
     for model in (Budget, Transaction, RecurringTransaction):
         db.execute(delete(model).where(model.user_id == user_id))
     db.delete(current_user)
+    db.flush()
+    try:
+        clerk.users.delete(user_id=claims["sub"], timeout_ms=5000)
+    except (ClerkErrors, SDKError) as exc:
+        if exc.status_code != 404:
+            db.rollback()
+            logger.error("Clerk account deletion failed (HTTP %s).", exc.status_code)
+            raise HTTPException(status_code=502, detail="Could not delete your Clerk account. Try again.") from None
+    except RequestError:
+        db.rollback()
+        logger.error("Clerk account deletion failed because Clerk could not be reached.")
+        raise HTTPException(status_code=502, detail="Could not delete your Clerk account. Try again.") from None
     db.commit()

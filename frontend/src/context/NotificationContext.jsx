@@ -6,23 +6,23 @@ const NotificationContext = createContext(null);
 const POLL_INTERVAL_MS = 30000;
 
 export function NotificationProvider({ children }) {
-  const { token } = useAuth();
+  const { user } = useAuth();
   const [alerts, setAlerts] = useState([]);
 
   const refresh = useCallback(() => {
-    if (!token) return;
+    if (!user) return;
     api.get("/budgets/alerts").then((res) => setAlerts(res.data)).catch(() => {});
-  }, [token]);
+  }, [user]);
 
   useEffect(() => {
-    if (!token) {
+    if (!user) {
       setAlerts([]);
       return;
     }
     refresh();
     const interval = setInterval(refresh, POLL_INTERVAL_MS);
     return () => clearInterval(interval);
-  }, [token, refresh]);
+  }, [user, refresh]);
 
   async function markAsRead(id) {
     await api.patch(`/budgets/alerts/${id}/read`);

@@ -12,3 +12,4 @@ wheels/
 
 secret.py
 expense_tracker.db
+ledger-auth-local.db

@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 
 from router import auth, expense, admin , groups , budgets       
 from router.scheduler import recurring_transaction_scheduler, process_due_recurring_transactions
+from security import FRONTEND_ORIGINS
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -27,8 +28,7 @@ app.include_router(budgets.router)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173",
-                   "https://ledger-frontend-psi-topaz.vercel.app"],
+    allow_origins=FRONTEND_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
