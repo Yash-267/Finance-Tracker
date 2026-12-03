@@ -21,10 +21,6 @@ export function AuthProvider({ children }) {
     setToken(data.access_token);
   }
 
-  async function register(username, email, password) {
-    await api.post("/auth/register", { username, email, password });
-  }
-
   function logout() {
     localStorage.removeItem("token");
     setToken(null);
@@ -32,7 +28,7 @@ export function AuthProvider({ children }) {
   }
 
   return (
-    <AuthContext.Provider value={{ token, user, login, register, logout }}>
+    <AuthContext.Provider value={{ token, user, login, logout }}>
       {children}
     </AuthContext.Provider>
   );

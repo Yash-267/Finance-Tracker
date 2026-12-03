@@ -30,7 +30,8 @@ function AppRoutes() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
-      <Route path="/register" element={<Register />} />
+      <Route path="/register" element={<Register key="register" />} />
+      <Route path="/verify-email" element={<Register key="verify" verify />} />
       <Route path="/forgot-password" element={<PasswordRecovery key="request" />} />
       <Route path="/reset-password" element={<PasswordRecovery key="reset" reset />} />
       <Route path="/" element={<ProtectedRoute><Layout><Dashboard /></Layout></ProtectedRoute>} />

@@ -2,27 +2,79 @@ from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from secrets import token_urlsafe
 
+from email_validator import EmailNotValidError, validate_email
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
-from schemas import AccountDelete, ForgotPassword, ResetPassword, UserCreate, UserLogin
+from schemas import AccountDelete, ForgotPassword, ResetPassword, SignupRequest, UserCreate, UserLogin
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy import delete, func, or_, select, update
 from models import (
     Budget, BudgetAlert, ExpenseShare, Group, GroupExpense, GroupMember,
-    PasswordResetToken, RecurringTransaction, Settlement, Transaction, User,
+    PasswordResetToken, RecurringTransaction, Settlement, SignupToken, Transaction, User,
 )
 from database import SessionLocal, get_db
-from mailer import send_password_reset
-from security import hash_password, verify_password, create_access_token, get_current_user
+from mailer import send_password_reset, send_signup_verification
+from security import hash_password, verify_password, create_access_token, get_current_user, validate_new_password
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
+def normalize_signup_email(email: str) -> str:
+    try:
+        address = validate_email(email.strip(), check_deliverability=False, allow_smtputf8=False)
+    except EmailNotValidError:
+        raise HTTPException(status_code=400, detail="Enter a valid email address.") from None
+    if len(address.ascii_email) > 225:
+        raise HTTPException(status_code=400, detail="Enter an email address up to 225 characters.")
+    return address.ascii_email
+
+
+def find_user(db: Session, email: str) -> User | None:
+    email = email.strip()
+    user = db.scalar(select(User).where(User.email == email))
+    if user is not None:
+        return user
+    try:
+        normalized = normalize_signup_email(email)
+    except HTTPException:
+        return None
+    return db.scalar(select(User).where(User.email == normalized))
+
+
+def issue_signup_verification(email: str) -> None:
+    with SessionLocal() as db:
+        if find_user(db, email) is not None:
+            return
+
+        token = token_urlsafe(32)
+        token_hash = sha256(token.encode()).hexdigest()
+        expires_at = datetime.now(timezone.utc) + timedelta(minutes=30)
+        replaced = db.execute(
+            update(SignupToken)
+            .where(SignupToken.email == email, SignupToken.expires_at <= expires_at - timedelta(minutes=5))
+            .values(token_hash=token_hash, expires_at=expires_at)
+            .returning(SignupToken.email)
+        ).scalar_one_or_none()
+        if replaced is None:
+            if db.get(SignupToken, email) is not None:
+                return
+            db.add(SignupToken(email=email, token_hash=token_hash, expires_at=expires_at))
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            return
+
+    send_signup_verification(email, token)
+
+
 def issue_password_reset(email: str) -> None:
     with SessionLocal() as db:
-        user_id = db.scalar(select(User.id).where(User.email == email))
-        if user_id is None:
+        user = find_user(db, email)
+        if user is None:
             return
+        user_id = user.id
+        email = user.email
 
         token = token_urlsafe(32)
         token_hash = sha256(token.encode()).hexdigest()
@@ -59,6 +111,7 @@ def forgot_password(request: ForgotPassword, background_tasks: BackgroundTasks):
 
 @router.post("/reset-password", status_code=204)
 def reset_password(request: ResetPassword, db: Session = Depends(get_db)):
+    validate_new_password(request.password)
     user_id = db.execute(
         delete(PasswordResetToken)
         .where(
@@ -73,32 +126,42 @@ def reset_password(request: ResetPassword, db: Session = Depends(get_db)):
     db.execute(update(User).where(User.id == user_id).values(hashed_password=hash_password(request.password)))
     db.commit()
 
-#Register a new user
-@router.post("/register")
-def register_user(user: UserCreate, db:Session = Depends(get_db)):
+@router.post("/register", status_code=202)
+def register_user(request: SignupRequest, background_tasks: BackgroundTasks):
+    email = normalize_signup_email(request.email)
+    background_tasks.add_task(issue_signup_verification, email)
+    return {"message": "If this address is available, a verification link will be sent."}
 
-    #if the user already exists
-    existing_user = db.query(User).filter(User.email == user.email).first()
-    if existing_user:
-        raise HTTPException(status_code=400, detail="Email already registered")
 
-    #create new user
-    hashed_password = hash_password(user.password)
-    new_user = User(
-        username=user.username,
-        email=user.email,
-        hashed_password=hashed_password
-    )
-    db.add(new_user)
-    db.commit()
-    db.refresh(new_user)
+@router.post("/verify-email", status_code=204)
+def verify_signup(request: UserCreate, db: Session = Depends(get_db)):
+    validate_new_password(request.password)
+    username = request.username.strip()
+    if not username:
+        raise HTTPException(status_code=400, detail="Enter a username.")
 
-    return {"message": "User registered successfully", "user_id": new_user.id}
+    email = db.execute(
+        delete(SignupToken)
+        .where(
+            SignupToken.token_hash == sha256(request.token.encode()).hexdigest(),
+            SignupToken.expires_at > datetime.now(timezone.utc),
+        )
+        .returning(SignupToken.email)
+    ).scalar_one_or_none()
+    if email is None:
+        raise HTTPException(status_code=400, detail="This verification link is invalid or has expired.")
+
+    db.add(User(username=username, email=email, hashed_password=hash_password(request.password)))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="This verification link can no longer be used.") from None
 
 #Login
 @router.post("/login")
 def login(user: UserLogin, db: Session = Depends(get_db)):
-    db_user = db.execute(select(User).where(User.email == user.email)).scalar_one_or_none()
+    db_user = find_user(db, user.email)
     if not db_user:
         raise HTTPException(status_code=400, detail="Invalid email or password")
 

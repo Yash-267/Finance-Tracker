@@ -52,12 +52,14 @@ export default function Login() {
           </div>
 
           {state?.passwordReset && <p role="status">Password updated. Sign in with your new password.</p>}
+          {state?.accountCreated && <p role="status">Email verified and account created. You can sign in now.</p>}
           <form onSubmit={handleSubmit}>
             <div className="auth-field auth-animate" style={{ animationDelay: "0.15s" }}>
               <label htmlFor="email">Email</label>
               <input
                 id="email"
                 type="email"
+                autoComplete="username"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 required
@@ -70,6 +72,7 @@ export default function Login() {
                 <input
                   id="password"
                   type={showPassword ? "text" : "password"}
+                  autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   required

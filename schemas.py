@@ -2,9 +2,12 @@ from pydantic import BaseModel, Field
 from typing import Optional, Literal
 from datetime import datetime, timezone
 
-class UserCreate(BaseModel):
-    username: str
+class SignupRequest(BaseModel):
     email: str
+
+class UserCreate(BaseModel):
+    token: str = Field(min_length=43, max_length=43, pattern=r"^[A-Za-z0-9_-]+$")
+    username: str = Field(min_length=1, max_length=225)
     password: str
 
 class UserLogin(BaseModel):
@@ -19,7 +22,7 @@ class ForgotPassword(BaseModel):
 
 class ResetPassword(BaseModel):
     token: str = Field(min_length=43, max_length=43, pattern=r"^[A-Za-z0-9_-]+$")
-    password: str = Field(min_length=8, max_length=128)
+    password: str
 
 class TransactionCreate(BaseModel):
     amount: float = Field(gt=0)

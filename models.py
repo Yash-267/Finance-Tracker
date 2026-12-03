@@ -20,6 +20,14 @@ class User(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
+class SignupToken(Base):
+    __tablename__ = "signup_tokens"
+
+    email: Mapped[str] = mapped_column(String(225), primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class Transaction(Base):
     __tablename__ = "transactions"
 

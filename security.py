@@ -1,5 +1,6 @@
 from pwdlib import PasswordHash
 from hashlib import sha256
+import re
 import jwt
 from datetime import datetime, timedelta, timezone
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -21,6 +22,29 @@ ACCESS_TOKEN_EXPIRE_MINUTES = 30
 security = HTTPBearer()
 
 pwd_context = PasswordHash.recommended()
+
+COMMON_PASSWORDS = {
+    "12345678", "123456789", "1234567890", "qwerty123", "qwertyuiop",
+    "123456789012345", "1234567890123456", "abcdefghijklmnop",
+    "qwertyuiopasdfgh", "qwertyuiopasdfghjkl", "iloveyouiloveyou",
+    "correcthorsebatterystaple",
+}
+
+
+def validate_new_password(password: str) -> None:
+    if not 8 <= len(password) <= 128:
+        raise HTTPException(status_code=400, detail="Use 8 to 128 characters for your password.")
+    if not re.search(r"[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]", password):
+        raise HTTPException(status_code=400, detail="Include at least one special character, such as !, @, or #.")
+    simplified = "".join(char for char in password.casefold() if char.isalnum())
+    if (
+        not password.strip()
+        or simplified in COMMON_PASSWORDS
+        or re.fullmatch(r"(password|letmein|ledger|admin)[0-9]*", simplified)
+        or re.fullmatch(r"(.{1,4})\1+", password.casefold(), flags=re.DOTALL)
+    ):
+        raise HTTPException(status_code=400, detail="That password is easy to guess. Choose a different passphrase or generate a password.")
+
 
 def hash_password(password: str):
     return pwd_context.hash(password)

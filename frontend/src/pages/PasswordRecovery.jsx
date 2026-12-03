@@ -33,9 +33,8 @@ export default function PasswordRecovery({ reset = false }) {
         setSent(true);
       }
     } catch (requestError) {
-      setError(reset && requestError.response?.status === 400
-        ? "This reset link is invalid or has expired. Request a new link."
-        : "Couldn't complete the request. Please try again.");
+      const detail = requestError.response?.data?.detail;
+      setError(reset && typeof detail === "string" ? detail : "Couldn't complete the request. Please try again.");
     } finally {
       setPending(false);
     }
@@ -53,12 +52,23 @@ export default function PasswordRecovery({ reset = false }) {
               {reset ? (
                 <>
                   <div className="auth-field">
-                    <label htmlFor="recovery-password">New password (at least 8 characters)</label>
-                    <input id="recovery-password" name="password" type="password" autoComplete="new-password" minLength={8} maxLength={128} required />
+                    <label htmlFor="recovery-password">New password</label>
+                    <input
+                      id="recovery-password"
+                      name="password"
+                      type="password"
+                      autoComplete="new-password"
+                      minLength={8}
+                      pattern={".*[\\x21-\\x2f\\x3a-\\x40\\x5b-\\x60\\x7b-\\x7e].*"}
+                      title="Include at least one special character, such as !, @, or #."
+                      aria-describedby="recovery-password-help"
+                      required
+                    />
+                    <small id="recovery-password-help">Use 8 to 128 characters and include a special character like !, @, or #.</small>
                   </div>
                   <div className="auth-field">
                     <label htmlFor="recovery-confirmation">Confirm new password</label>
-                    <input id="recovery-confirmation" name="confirmation" type="password" autoComplete="new-password" maxLength={128} required />
+                    <input id="recovery-confirmation" name="confirmation" type="password" autoComplete="new-password" required />
                   </div>
                 </>
               ) : (

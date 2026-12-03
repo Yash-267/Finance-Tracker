@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { useNavigate, Link } from "react-router-dom";
-import { useAuth } from "../context/AuthContext";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import api from "../api";
 
 const EyeIcon = (props) => (
   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" {...props}>
@@ -18,23 +18,36 @@ const EyeOffIcon = (props) => (
   </svg>
 );
 
-export default function Register() {
+export default function Register({ verify = false }) {
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
-  const { register } = useAuth();
+  const [sent, setSent] = useState(false);
+  const [pending, setPending] = useState(false);
   const navigate = useNavigate();
+  const { hash } = useLocation();
+  const token = new URLSearchParams(hash.slice(1)).get("token");
+  const invalidLink = verify && !/^[A-Za-z0-9_-]{43}$/.test(token ?? "");
 
   async function handleSubmit(e) {
     e.preventDefault();
     setError("");
+    setPending(true);
     try {
-      await register(username, email, password);
-      navigate("/login");
-    } catch {
-      setError("Registration failed — that email may already be in use.");
+      if (verify) {
+        await api.post("/auth/verify-email", { token, username, password });
+        navigate("/login", { replace: true, state: { accountCreated: true } });
+      } else {
+        await api.post("/auth/register", { email });
+        setSent(true);
+      }
+    } catch (requestError) {
+      const detail = requestError.response?.data?.detail;
+      setError(typeof detail === "string" ? detail : "Couldn't complete signup. Please try again.");
+    } finally {
+      setPending(false);
     }
   }
 
@@ -47,38 +60,49 @@ export default function Register() {
       <div className="auth-form-panel">
         <div className="auth-form-inner">
           <div className="auth-animate" style={{ animationDelay: "0.05s" }}>
-            <h1 className="auth-heading">Create your<br />account</h1>
-            <p className="auth-subtitle-lg">Start tracking your income and expenses.</p>
+            <h1 className="auth-heading">{verify ? "Finish creating your account" : "Create your account"}</h1>
+            {!verify && !sent && <p className="auth-subtitle-lg">Enter your email to get a verification link.</p>}
           </div>
 
-          <form onSubmit={handleSubmit}>
-            <div className="auth-field auth-animate" style={{ animationDelay: "0.12s" }}>
+          {sent && <p role="status">If this address is available, check your inbox for a link that expires in 30 minutes. Check spam if it doesn’t arrive, or try again after five minutes.</p>}
+          {invalidLink && <p role="alert">This verification link is invalid.</p>}
+          {!sent && !invalidLink && <form onSubmit={handleSubmit}>
+            {verify && <div className="auth-field auth-animate" style={{ animationDelay: "0.12s" }}>
               <label htmlFor="username">Username</label>
               <input
                 id="username"
+                autoComplete="username"
+                maxLength={225}
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 required
               />
-            </div>
+            </div>}
 
-            <div className="auth-field auth-animate" style={{ animationDelay: "0.19s" }}>
+            {!verify && <div className="auth-field auth-animate" style={{ animationDelay: "0.19s" }}>
               <label htmlFor="email">Email</label>
               <input
                 id="email"
                 type="email"
+                autoComplete="email"
+                maxLength={225}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 required
               />
-            </div>
+            </div>}
 
-            <div className="auth-field auth-animate" style={{ animationDelay: "0.26s" }}>
+            {verify && <div className="auth-field auth-animate" style={{ animationDelay: "0.26s" }}>
               <label htmlFor="password">Password</label>
               <div className="password-field-wrap">
                 <input
                   id="password"
                   type={showPassword ? "text" : "password"}
+                  autoComplete="new-password"
+                  minLength={8}
+                  pattern={".*[\\x21-\\x2f\\x3a-\\x40\\x5b-\\x60\\x7b-\\x7e].*"}
+                  title="Include at least one special character, such as !, @, or #."
+                  aria-describedby="signup-password-help"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   required
@@ -92,16 +116,25 @@ export default function Register() {
                   {showPassword ? <EyeOffIcon /> : <EyeIcon />}
                 </button>
               </div>
-            </div>
+              <small id="signup-password-help">Use 8 to 128 characters and include a special character like !, @, or #.</small>
+            </div>}
 
             {error && (
-              <p className="form-error auth-animate" style={{ animationDelay: "0.32s" }}>{error}</p>
+              <p role="alert" className="form-error auth-animate" style={{ animationDelay: "0.32s" }}>{error}</p>
             )}
 
-            <button type="submit" className="auth-submit-btn auth-animate" style={{ animationDelay: "0.34s" }}>
-              Create account
+            <button type="submit" disabled={pending} className="auth-submit-btn auth-animate" style={{ animationDelay: "0.34s" }}>
+              {pending ? "Please wait…" : verify ? "Create account" : "Send verification link"}
             </button>
-          </form>
+          </form>}
+
+          {(sent || verify) && (
+            <p className="auth-footer-text">
+              {verify ? <Link to="/register">Request a new verification link</Link> : (
+                <button type="button" className="auth-submit-btn" onClick={() => setSent(false)}>Back to email entry</button>
+              )}
+            </p>
+          )}
 
           <p className="auth-footer-text auth-animate" style={{ animationDelay: "0.42s" }}>
             Already have an account? <Link to="/login">Sign in</Link>
