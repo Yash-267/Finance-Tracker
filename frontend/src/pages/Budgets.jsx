@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import api from "../api";
+import CategoryInput from "../components/CategoryInput";
 import { useNotifications } from "../context/NotificationContext";
 
 export default function Budgets() {
@@ -21,15 +22,22 @@ export default function Budgets() {
   async function handleCreate(e) {
     e.preventDefault();
     setError("");
+    const category = form.category.trim();
+    if (!category) {
+      setError("Enter a budget category.");
+      return;
+    }
+
     try {
       await api.post("/budgets/create", {
-        category: form.category,
+        category,
         monthly_limit: Number(form.monthly_limit),
       });
       setForm({ category: "", monthly_limit: "" });
       loadBudgets();
     } catch (err) {
-      setError(err.response?.data?.detail || "Couldn't create budget.");
+      const detail = err.response?.data?.detail;
+      setError(typeof detail === "string" ? detail : "Couldn't create budget.");
     }
   }
 
@@ -59,12 +67,12 @@ export default function Budgets() {
   return (
     <div className="page">
       <h1>Budgets</h1>
+      <p className="page-subtitle">Set monthly spending limits and track how much you use.</p>
 
       <form className="inline-form" onSubmit={handleCreate}>
-        <input
-          placeholder="Category"
+        <CategoryInput
           value={form.category}
-          onChange={(e) => setForm({ ...form, category: e.target.value })}
+          onChange={(value) => setForm({ ...form, category: value })}
           required
         />
         <input
@@ -85,7 +93,7 @@ export default function Budgets() {
         {budgets.map((b) => (
           <div className="budget-row" key={b.id}>
             <div className="budget-row-header">
-              <span>{b.category}</span>
+              <span>{b.category}{!b.active && " (inactive)"}</span>
               {editingId === b.id ? (
                 <span className="budget-edit">
                   <input
@@ -121,6 +129,22 @@ export default function Budgets() {
           </div>
         ))}
       </div>
+      {budgets.length === 0 && (
+        <div className="features-section">
+          <div className="feature-card">
+            <h3>Set a Limit</h3>
+            <p>Choose an expense category, like groceries, and enter how much you plan to spend each month.</p>
+          </div>
+          <div className="feature-card">
+            <h3>Track Spending</h3>
+            <p>See how much you’ve spent in each category this month and how much of your limit you’ve used.</p>
+          </div>
+          <div className="feature-card">
+            <h3>Get Alerts</h3>
+            <p>Open the bell beside Ledger to see when you’re nearing or have reached a budget limit.</p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

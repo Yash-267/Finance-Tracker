@@ -12,7 +12,9 @@ export default function Dashboard() {
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth() + 1);
-  const [summary, setSummary] = useState(null);
+  const [monthlyResult, setMonthlyResult] = useState(null);
+  const selectedResult = monthlyResult?.year === year && monthlyResult.month === month ? monthlyResult : null;
+  const summary = selectedResult?.summary;
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
 
@@ -45,7 +47,16 @@ export default function Dashboard() {
   }
 
   useEffect(() => {
-    api.get(`/transactions/analytics/monthly?year=${year}&month=${month}`).then((res) => setSummary(res.data));
+    const controller = new AbortController();
+    api.get("/transactions/analytics/monthly", {
+      params: { year, month },
+      signal: controller.signal,
+    }).then(({ data }) => {
+      if (!controller.signal.aborted) setMonthlyResult({ year, month, summary: data });
+    }).catch(() => {
+      if (!controller.signal.aborted) setMonthlyResult({ year, month, error: "Couldn't load this month's totals." });
+    });
+    return () => controller.abort();
   }, [year, month]);
 
   return (
@@ -78,6 +89,7 @@ export default function Dashboard() {
         </div>
       </div>
 
+      {selectedResult?.error && <p className="form-error" role="alert">{selectedResult.error}</p>}
       {summary && (
         <div className="stat-row">
           <div className="stat-block stat-income">
@@ -91,8 +103,13 @@ export default function Dashboard() {
           </div>
 
           <div className="stat-block stat-balance">
-            <span className="stat-label">Balance</span>
+            <span className="stat-label">Monthly Balance</span>
             <span className="stat-value">₹{summary.monthly_balance.toFixed(2)}</span>
+            <details className="cumulative-balance">
+              <summary>Cumulative Balance</summary>
+              <div className="stat-value">₹{summary.cumulative_balance.toFixed(2)}</div>
+              <div className="stat-label">Carried over from earlier months · ₹{summary.carryover_balance.toFixed(2)}</div>
+            </details>
           </div>
         </div>
       )}

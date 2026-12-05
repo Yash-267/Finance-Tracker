@@ -17,7 +17,8 @@ export default function Analytics() {
 
   return (
     <div className="page">
-      <h1>Analytics</h1>
+      <h1>This Month's Spending Analytics</h1>
+      <br />
 
       <div className="dashboard-grid">
         <section className="ledger-section">
@@ -30,14 +31,14 @@ export default function Analytics() {
                 <XAxis type="number" hide />
                 <YAxis type="category" dataKey="category" width={110} />
                 <Tooltip formatter={(value) => `₹${value}`} />
-                <Bar dataKey="total" fill="#A6472B" radius={[0, 2, 2, 0]} />
+                <Bar dataKey="total" fill="#8e0d0d" radius={[0, 2, 2, 0]} />
               </BarChart>
             </ResponsiveContainer>
           )}
         </section>
 
         <section className="ledger-section">
-          <h2>Top categories</h2>
+          <h2>Top expenditure categories</h2>
           {topCategories.length === 0 ? (
             <p className="empty-note">No expenses recorded yet.</p>
           ) : (

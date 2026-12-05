@@ -1,11 +1,15 @@
 import { useEffect, useState } from "react";
 import api from "../api";
+import { suggestCategory } from "../categories";
+import CategoryInput from "../components/CategoryInput";
 
 export default function Recurring() {
   const [recurring, setRecurring] = useState([]);
-  const [form, setForm] = useState({ amount: "", type: "expense", category: "", description: "", frequency: "monthly", start_date: "" });
+  const [form, setForm] = useState({ amount: "", type: "expense", category: null, description: "", frequency: "monthly", start_date: "" });
   const [error, setError] = useState("");
   const [showAddForm, setShowAddForm] = useState(false);
+  const suggestedCategory = suggestCategory(form.description, form.type);
+  const category = form.category ?? suggestedCategory;
 
   function loadRecurring() {
     api.get("/transactions/recurring/all").then((res) => setRecurring(res.data));
@@ -22,12 +26,12 @@ export default function Recurring() {
       await api.post("/transactions/add/recurring", {
         amount: Number(form.amount),
         type: form.type,
-        category: form.category.trim() || "uncategorized",
+        category: category.trim() || suggestedCategory || "Uncategorized",
         description: form.description.trim() ? form.description : "undefined",
         frequency: form.frequency,
         start_date: new Date(form.start_date).toISOString(),
       });
-      setForm({ amount: "", type: "expense", category: "", description: "", frequency: "monthly", start_date: "" });
+      setForm({ amount: "", type: "expense", category: null, description: "", frequency: "monthly", start_date: "" });
       setShowAddForm(false);
       loadRecurring();
     } catch {
@@ -58,8 +62,14 @@ export default function Recurring() {
         {showAddForm ? "Close form" : "+ Add recurring transaction"}
       </button>
       <form id="recurring-entry-form" className="inline-form inline-form-wrap" data-open={showAddForm} onSubmit={handleAdd}>
-        <input aria-label="Category" placeholder="Category" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} />
         <input aria-label="Description" placeholder="Description" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+        <CategoryInput
+          value={category}
+          onChange={(value) => setForm({ ...form, category: value })}
+          onBlur={() => setForm((current) => (
+            current.category?.trim() === "" ? { ...current, category: null } : current
+          ))}
+        />
         <input aria-label="Amount" type="number" step="0.01" placeholder="Amount" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} required />
         <select aria-label="Transaction type" value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })}>
           <option value="expense">Expense</option>

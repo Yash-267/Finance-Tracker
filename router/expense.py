@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from sqlalchemy import select, func
+from sqlalchemy import case, select, func
 
 from database import get_db
 from models import Transaction, User, RecurringTransaction, Budget, BudgetAlert
@@ -164,37 +164,33 @@ def monthly_summary(
 ):
     start_date = datetime(year, month, 1, tzinfo=timezone.utc)
     last_day = monthrange(year, month)[1]
-    end_date = datetime(year, month, last_day, 23, 59, 59, tzinfo=timezone.utc)
-
-    income = db.scalar(
-        select(func.sum(Transaction.amount)).where(
+    end_date = datetime(year, month, last_day, 23, 59, 59, 999999, tzinfo=timezone.utc)
+    is_current_month = Transaction.created_at >= start_date
+    totals = db.execute(
+        select(
+            Transaction.type,
+            func.sum(case((is_current_month, Transaction.amount), else_=0)),
+            func.sum(case((is_current_month, 0), else_=Transaction.amount)),
+        ).where(
             Transaction.user_id == current_user.id,
-            Transaction.type == "income",
-            Transaction.created_at >= start_date,
-            Transaction.created_at <= end_date
-        )
-    )
-
-    expense = db.scalar(
-        select(func.sum(Transaction.amount)).where(
-            Transaction.user_id == current_user.id,
-            Transaction.type == "expense",
-            Transaction.created_at >= start_date,
-            Transaction.created_at <= end_date
-        )
-    )
-
-    total_income = income or 0
-    total_expense = expense or 0
-
+            Transaction.type.in_(("income", "expense")),
+            Transaction.created_at <= end_date,
+        ).group_by(Transaction.type)
+    ).all()
+    by_type = {kind: (monthly, earlier) for kind, monthly, earlier in totals}
+    total_income, prior_income = by_type.get("income", (0, 0))
+    total_expense, prior_expense = by_type.get("expense", (0, 0))
     monthly_balance = total_income - total_expense
+    carryover_balance = prior_income - prior_expense
 
     return {
         "month": month,
         "year": year,
         "total_income": total_income,
         "total_expense": total_expense,
-        "monthly_balance": monthly_balance
+        "monthly_balance": monthly_balance,
+        "carryover_balance": carryover_balance,
+        "cumulative_balance": carryover_balance + monthly_balance,
     }
 
 

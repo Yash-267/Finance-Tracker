@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import api from "../api";
+import { suggestCategory } from "../categories";
+import CategoryInput from "../components/CategoryInput";
 
 const monthNames = ["January","February","March","April","May","June","July","August","September","October","November","December"];
 
 export default function Transactions() {
   const [transactions, setTransactions] = useState([]);
-  const [form, setForm] = useState({ amount: "", type: "expense", category: "", description: "", date: "" });
+  const [form, setForm] = useState({ amount: "", type: "expense", category: null, description: "", date: "" });
   const [selectedCategory, setSelectedCategory] = useState("all");
   const [viewDate, setViewDate] = useState(() => {
     const now = new Date();
@@ -13,6 +15,8 @@ export default function Transactions() {
   });
   const [error, setError] = useState("");
   const [showAddForm, setShowAddForm] = useState(false);
+  const suggestedCategory = suggestCategory(form.description, form.type);
+  const category = form.category ?? suggestedCategory;
 
   function loadTransactions() {
     api.get("/transactions/all").then((res) => setTransactions(res.data));
@@ -29,14 +33,14 @@ export default function Transactions() {
       const payload = {
         amount: Number(form.amount),
         type: form.type,
-        category: form.category.trim() || "uncategorized",
+        category: category.trim() || suggestedCategory || "Uncategorized",
         description: form.description.trim() ? form.description : "undefined",
       };
       if (form.date) {
         payload.created_at = new Date(form.date).toISOString();
       }
       await api.post("/transactions/add", payload);
-      setForm({ amount: "", type: "expense", category: "", description: "", date: "" });
+      setForm({ amount: "", type: "expense", category: null, description: "", date: "" });
       setShowAddForm(false);
       loadTransactions();
     } catch {
@@ -106,8 +110,15 @@ export default function Transactions() {
         {showAddForm ? "Close form" : "+ Add transaction"}
       </button>
       <form id="transaction-entry-form" className="inline-form" data-open={showAddForm} onSubmit={handleAdd}>
-        <input className="entry-category" aria-label="Category" placeholder="Category" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} />
         <input className="entry-description" aria-label="Description" placeholder="Description" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+        <CategoryInput
+          className="entry-category"
+          value={category}
+          onChange={(value) => setForm({ ...form, category: value })}
+          onBlur={() => setForm((current) => (
+            current.category?.trim() === "" ? { ...current, category: null } : current
+          ))}
+        />
         <input className="entry-amount" aria-label="Amount" type="number" step="0.01" placeholder="Amount" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} required />
         <select className="entry-type" aria-label="Transaction type" value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })}>
           <option value="expense">Expense</option>
